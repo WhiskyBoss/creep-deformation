@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潛變變形 Creep Deformation</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#9aa7b4;--acc:#f0883e;--acc2:#58a6ff;--good:#3fb950}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--txt);line-height:1.55}
+header{padding:22px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.7rem}h1 span{color:var(--acc);font-size:1.05rem}
+.sub{color:var(--mut);max-width:820px}.wrap{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}h2{margin:.1em 0 .6em;font-size:1.08rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+label{display:block;font-size:.88rem;color:var(--mut);margin:10px 0 2px}label b{color:var(--txt);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select,button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:.95rem}
+button{cursor:pointer}button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+canvas{width:100%;height:auto;display:block;background:#0a0e13;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:10px}.stat small{color:var(--mut);display:block}.stat strong{font-size:1.15rem;color:var(--acc)}
+.legend{font-size:.85rem;color:var(--mut)}.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px}
+code{color:var(--acc2)}footer{max-width:1100px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+@media(max-width:560px){h1{font-size:1.35rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>潛變變形 <span>Creep Deformation</span></h1>
+<p class="sub">高溫下材料在恆定應力中緩慢變形：Andrade 一次潛變（β·t<sup>1/3</sup>）＋ Norton 二次潛變（穩態速率）＋ Kachanov 損傷加速的三次潛變。調整應力與溫度，觀察應變–時間曲線、Larson–Miller 壽命與變形機制圖如何移動。</p>
+</header>
+<main class="wrap">
+<section class="card">
+<h2>材料與條件（教學模型）</h2>
+<div class="row" id="presets">
+<button data-p="ss316">316 不鏽鋼</button><button data-p="in718">Inconel 718 類</button>
+<button data-p="al">鋁合金</button><button data-p="solder">焊料 SnPb 類</button>
+</div>
+<div class="grid">
+<div>
+<label>應力 σ <b id="v-stress"></b></label><input id="stress" type="range" min="5" max="600" step="1" value="120">
+<label>溫度 T <b id="v-temp"></b></label><input id="temp" type="range" min="20" max="1100" step="5" value="650">
+</div>
+<div>
+<label>觀察時間上限 <b id="v-tmax"></b></label><input id="tmax" type="range" min="1" max="6" step="0.1" value="4">
+<label>晶粒尺寸 d <b id="v-grain"></b></label><input id="grain" type="range" min="5" max="500" step="5" value="50">
+</div>
+</div>
+<p class="legend">參數為代表性示意值（非設計數據）：Norton 速率 ε̇<sub>s</sub>=A·σ<sup>n</sup>·exp(−Q/RT)；損傷 ω̇=B·σ<sup>χ</sup>/(1−ω)<sup>φ</sup>，有效速率 ε̇=ε̇<sub>s</sub>/(1−ω)<sup>p</sup> 以數值積分求解。</p>
+</section>
+
+<section class="stats" id="stats"></section>
+
+<section class="grid">
+<div class="card"><h2>應變–時間曲線（log t）</h2><canvas id="cv-strain" width="520" height="340"></canvas>
+<p class="legend"><span class="dot" style="background:#58a6ff"></span>一次（Andrade）<span class="dot" style="background:#3fb950"></span>二次（Norton）<span class="dot" style="background:#f0883e"></span>總應變（含三次損傷）</p></div>
+<div class="card"><h2>應變率–時間（log–log）</h2><canvas id="cv-rate" width="520" height="340"></canvas>
+<p class="legend">經典「浴缸曲線」：速率先下降（一次）、進入最小值平台（二次）、損傷累積後上升（三次）至斷裂。</p></div>
+</section>
+
+<section class="grid">
+<div class="card"><h2>變形機制圖（σ/G vs T/T<sub>m</sub>）</h2><canvas id="cv-map" width="520" height="380"></canvas>
+<p class="legend" id="map-legend"></p></div>
+<div class="card"><h2>Larson–Miller 參數</h2><canvas id="cv-lm" width="520" height="380"></canvas>
+<p class="legend">P = T·(C + log<sub>10</sub> t<sub>r</sub>) / 1000（T 為 K，t<sub>r</sub> 為小時，C≈20）。主曲線把不同溫度–壽命組合摺疊成一條 σ–P 曲線；橘點為目前條件。</p></div>
+</section>
+
+<section class="card"><h2>怎麼讀</h2>
+<p class="legend">溫度每升高一點，Arrhenius 因子 exp(−Q/RT) 讓速率指數上升；應力則以冪次 n（常 3–8）放大。機制圖比較擴散潛變（Nabarro–Herring ∝ σ/d²、Coble ∝ σ/d³）、冪次律潛變（∝ σ<sup>n</sup>）與差排滑移門檻，取速率最大者為主導機制；晶粒越小，擴散潛變越佔優勢。Monkman–Grant 關係 ε̇<sub>min</sub>·t<sub>r</sub>≈常數可交叉檢查壽命估計。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為非營利教育用途之示意／教學模型，參數為代表性近似值，未經校準，不得用於工程設計、壽命評估或安全判斷。實際潛變行為受成分、組織、環境與載荷歷史影響，請查閱材料手冊與專業標準。</footer>
+
+<script>
+"use strict";
+var R=8.314;
+var PRESETS={
+ ss316:{name:"316 不鏽鋼",E:160000,G:60000,Tm:1673,A:0.54,n:6.5,Q:380000,beta0:2e-4,lmC:20,lmA:34,lmB:6.2,chi:5,phi:3,p:3},
+ in718:{name:"Inconel 718 類",E:200000,G:77000,Tm:1610,A:6.2e-4,n:8,Q:450000,beta0:8e-5,lmC:20,lmA:38,lmB:6.8,chi:6,phi:3,p:3},
+ al:{name:"鋁合金",E:70000,G:26000,Tm:933,A:26,n:4.5,Q:160000,beta0:5e-4,lmC:20,lmA:22,lmB:5.0,chi:4,phi:2.5,p:2.5},
+ solder:{name:"焊料 SnPb 類",E:30000,G:11000,Tm:456,A:4.2,n:3.2,Q:80000,beta0:1.5e-3,lmC:20,lmA:12,lmB:4.2,chi:3,phi:2,p:2}
+};
+function mat(p){return (typeof p==="string"?PRESETS[p]:p)||PRESETS.ss316;}
+/* Norton secondary (minimum) creep rate, per hour. sigma MPa, T kelvin */
+function nortonRate(sigma,T,p){var m=mat(p);return m.A*Math.pow(Math.max(sigma,0),m.n)*Math.exp(-m.Q/(R*T))*3600;}
+/* Andrade primary creep strain: beta(sigma,T) * t^(1/3), t hours */
+function andradeBeta(sigma,T,p){var m=mat(p);
+ return m.beta0*Math.pow(Math.max(sigma,0)/100,1.5)*Math.exp(-m.Q*0.35/(R*T))/Math.exp(-m.Q*0.35/(R*(0.55*m.Tm)));}
+function andradeStrain(t,sigma,T,p){return andradeBeta(sigma,T,p)*Math.pow(Math.max(t,0),1/3);}
+function elasticStrain(sigma,p){return sigma/mat(p).E;}
+/* Larson-Miller: P=T*(C+log10(tr))/1000 ; master curve P = lmA - lmB*log10(sigma) */
+function larsonMiller(T,trHours,C){return T*((C==null?20:C)+Math.log10(Math.max(trHours,1e-12)))/1000;}
+function ruptureFromLM(sigma,T,p){var m=mat(p),P=m.lmA-m.lmB*Math.log10(Math.max(sigma,1e-9));
+ return Math.pow(10,P*1000/T-m.lmC);}
+function masterP(sigma,p){var m=mat(p);return m.lmA-m.lmB*Math.log10(Math.max(sigma,1e-9));}
+/* Monkman-Grant: epsDotMin * tr = const (illustrative 0.02) */
+function monkmanGrantRupture(sigma,T,p){var r=nortonRate(sigma,T,p);return r>0?0.02/r:Infinity;}
+/* Kachanov damage integration on log-time grid.
+   omegaDot = B sigma^chi/(1-omega)^phi, calibrated so omega->1 near LM rupture:
+   analytic tr = 1/((phi+1) B sigma^chi)  =>  B = 1/((phi+1) tr sigma^chi) */
+function creepCurve(sigma,T,tMax,p,points){
+ var m=mat(p),N=points||220,tr=ruptureFromLM(sigma,T,m);
+ var B=1/((m.phi+1)*Math.max(tr,1e-9)*Math.pow(Math.max(sigma,1e-9),m.chi));
+ var epsS=nortonRate(sigma,T,m),beta=andradeBeta(sigma,T,m),el=elasticStrain(sigma,m);
+ var out=[],omega=0,epsTert=0,prevT=0;
+ for(var i=0;i<N;i++){
+  var t=Math.pow(10,-3+(Math.log10(Math.max(tMax,1e-3))+3)*i/(N-1));
+  /* sub-step damage/tertiary integration between prevT and t */
+  var steps=24,dt=(t-prevT)/steps;
+  for(var s=0;s<steps;s++){
+   if(omega<0.99&&prevT+s*dt<tr){ /* freeze at rupture: no post-failure strain */
+    var omDot=B*Math.pow(sigma,m.chi)/Math.pow(1-omega,m.phi);
+    omega=Math.min(0.99,omega+omDot*dt);
+    epsTert+=epsS*(1/Math.pow(1-omega,m.p)-1)*dt;
+   }
+  }
+  if(t>=tr)omega=Math.max(omega,0.99);
+  prevT=t;
+  var prim=beta*Math.pow(t,1/3),sec=epsS*t;
+  var rate=(t>0?beta/(3*Math.pow(t,2/3)):0)+epsS/Math.pow(1-omega,m.p);
+  out.push({t:t,elastic:el,primary:prim,secondary:sec,tertiary:epsTert,
+    total:el+prim+sec+epsTert,rate:rate,omega:omega});
+ }
+ return {points:out,ruptureHours:tr,minRate:epsS,beta:beta,elastic:el,
+   P:larsonMiller(T,tr,m.lmC),mgRupture:monkmanGrantRupture(sigma,T,m)};
+}
+/* --- deformation mechanism map --- */
+/* competing rates (per hour, schematic prefactors, grain d in um) */
+function mechanismRates(sigma,T,p,grainUm){
+ var m=mat(p),d=grainUm||50;
+ var power=nortonRate(sigma,T,m);
+ var diff=3e7*(sigma/100)*Math.pow(50/d,2)*Math.exp(-m.Q*0.75/(R*T))*3600*1e-3;
+ var coble=3e7*(sigma/100)*Math.pow(50/d,3)*Math.exp(-m.Q*0.55/(R*T))*3600*1e-5;
+ var glide=(sigma>0.012*m.G)?1e3*Math.pow(sigma/(0.012*m.G),20):0; /* athermal threshold ~G/80 */
+ return {power:power,diffusion:diff+coble,nh:diff,coble:coble,glide:glide};
+}
+var MECH={elastic:{label:"彈性（速率可忽略）",color:"#21262d"},
+ diffusion:{label:"擴散潛變 NH/Coble",color:"#1f6feb"},
+ power:{label:"冪次律潛變（差排攀移）",color:"#8957e5"},
+ glide:{label:"差排滑移（塑性）",color:"#da3633"}};
+function mechanismAt(sigma,T,p,grainUm){
+ var r=mechanismRates(sigma,T,p,grainUm),best="elastic",bv=1e-9;
+ ["diffusion","power","glide"].forEach(function(k){if(r[k]>bv){bv=r[k];best=k;}});
+ return {mechanism:best,rate:bv===1e-9?Math.max(r.diffusion,r.power):bv,rates:r};
+}
+
+/* ---------- UI ---------- */
+var state={preset:"ss316"};
+function $(id){return document.getElementById(id);}
+function ctxOf(id){var cv=$(id);if(!cv||!cv.getContext)return null;try{return cv.getContext("2d");}catch(e){return null;}}
+function fmt(x){if(!isFinite(x))return "∞";if(x!==0&&(Math.abs(x)<1e-3||Math.abs(x)>=1e5))return x.toExponential(2);
+ return x.toPrecision(3).replace(/\.?0+$/,"");}
+function axes(ctx,W,H,x0,x1,y0,y1,xl,yl){
+ ctx.strokeStyle="#30363d";ctx.fillStyle="#9aa7b4";ctx.font="11px system-ui";ctx.lineWidth=1;
+ ctx.strokeRect(48,14,W-64,H-52);
+ for(var i=0;i<=4;i++){var gx=48+(W-64)*i/4,gy=14+(H-52)*i/4;
+  ctx.fillText(fmt(x0+(x1-x0)*i/4),gx-8,H-22);
+  ctx.fillText(fmt(y1-(y1-y0)*i/4),4,gy+4);}
+ ctx.fillText(xl,W/2-30,H-6);ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);
+ ctx.fillText(yl,-30,0);ctx.restore();
+ return {X:function(v){return 48+(W-64)*(v-x0)/(x1-x0);},Y:function(v){return 14+(H-52)*(1-(v-y0)/(y1-y0));}};
+}
+function draw(){
+ var sigma=+$("stress").value,tempC=+$("temp").value,T=tempC+273.15,
+     tMax=Math.pow(10,+$("tmax").value),grain=+$("grain").value,m=PRESETS[state.preset];
+ $("v-stress").textContent=sigma+" MPa";
+ $("v-temp").textContent=tempC+" °C（T/Tm="+(T/m.Tm).toFixed(2)+"）";
+ $("v-tmax").textContent=fmt(tMax)+" h";
+ $("v-grain").textContent=grain+" µm";
+ var c=creepCurve(sigma,T,tMax,m),last=c.points[c.points.length-1];
+ var mech=mechanismAt(sigma,T,m,grain);
+ var stats=[["最小潛變率 ε̇min",fmt(c.minRate)+" /h"],["LM 預估斷裂壽命",fmt(c.ruptureHours)+" h"],
+  ["Larson–Miller P",c.P.toFixed(2)],["Monkman–Grant 壽命",fmt(c.mgRupture)+" h"],
+  ["tMax 時總應變",(last.total*100).toFixed(3)+" %"],["主導機制",MECH[mech.mechanism].label]];
+ $("stats").innerHTML=stats.map(function(s){return '<div class="stat"><small>'+s[0]+"</small><strong>"+s[1]+"</strong></div>";}).join("");
+ /* strain chart */
+ var ctx=ctxOf("cv-strain");
+ if(ctx){var W=520,H=340;ctx.clearRect(0,0,W,H);
+  var yMax=Math.max(last.total*1.15,1e-6);
+  var a=axes(ctx,W,H,-3,Math.log10(tMax),0,yMax*100,"log10 t (h)","應變 %");
+  function line(key,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+   c.points.forEach(function(pt,i){var x=a.X(Math.log10(pt.t)),y=a.Y(Math.min(pt[key]*100,yMax*100));
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+  line("primary","#58a6ff");line("secondary","#3fb950");line("total","#f0883e");
+  if(c.ruptureHours<tMax){ctx.strokeStyle="#da3633";ctx.setLineDash([4,4]);ctx.beginPath();
+   var rx=a.X(Math.log10(c.ruptureHours));ctx.moveTo(rx,14);ctx.lineTo(rx,H-38);ctx.stroke();ctx.setLineDash([]);
+   ctx.fillStyle="#da3633";ctx.fillText("斷裂",rx+3,26);}}
+ /* rate chart */
+ ctx=ctxOf("cv-rate");
+ if(ctx){var W2=520,H2=340;ctx.clearRect(0,0,W2,H2);
+  var rates=c.points.map(function(p){return Math.log10(Math.max(p.rate,1e-14));});
+  var lo=Math.min.apply(null,rates)-0.3,hi=Math.max.apply(null,rates)+0.3;
+  var a2=axes(ctx,W2,H2,-3,Math.log10(tMax),lo,hi,"log10 t (h)","log10 ε̇ (/h)");
+  ctx.strokeStyle="#f0883e";ctx.lineWidth=2;ctx.beginPath();
+  c.points.forEach(function(pt,i){var x=a2.X(Math.log10(pt.t)),y=a2.Y(Math.log10(Math.max(pt.rate,1e-14)));
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  ctx.strokeStyle="#3fb950";ctx.setLineDash([4,4]);ctx.beginPath();
+  var my=a2.Y(Math.log10(Math.max(c.minRate,1e-14)));ctx.moveTo(48,my);ctx.lineTo(W2-16,my);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#3fb950";ctx.fillText("ε̇min (Norton)",54,my-5);}
+ /* mechanism map: x=T/Tm 0.2..1, y=log10(sigma/G) -5..-1.3 */
+ ctx=ctxOf("cv-map");
+ if(ctx){var W3=520,H3=380;ctx.clearRect(0,0,W3,H3);
+  var cols=64,rows=48,cw=(W3-64)/cols,ch=(H3-52)/rows;
+  for(var i=0;i<cols;i++)for(var j=0;j<rows;j++){
+   var tt=(0.2+0.8*(i+0.5)/cols)*m.Tm, sg=Math.pow(10,-5+3.7*(1-(j+0.5)/rows))*m.G;
+   ctx.fillStyle=MECH[mechanismAt(sg,tt,m,grain).mechanism].color;
+   ctx.fillRect(48+i*cw,14+j*ch,cw+1,ch+1);}
+  var a3=axes(ctx,W3,H3,0.2,1.0,-5,-1.3,"T / Tm","log10 (σ/G)");
+  var px=a3.X(T/m.Tm),py=a3.Y(Math.log10(sigma/m.G));
+  ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,7,0,7);ctx.stroke();
+  ctx.fillStyle="#fff";ctx.fillText("目前條件",px+10,py);}
+ $("map-legend").innerHTML=Object.keys(MECH).map(function(k){
+  return '<span class="dot" style="background:'+MECH[k].color+'"></span>'+MECH[k].label;}).join("");
+ /* LM master curve */
+ ctx=ctxOf("cv-lm");
+ if(ctx){var W4=520,H4=380;ctx.clearRect(0,0,W4,H4);
+  var a4=axes(ctx,W4,H4,8,36,0,3,"Larson–Miller P","log10 σ (MPa)");
+  ctx.strokeStyle="#58a6ff";ctx.lineWidth=2;ctx.beginPath();
+  for(var s2=1;s2<=1000;s2*=1.15){var x=a4.X(masterP(s2,m)),y=a4.Y(Math.log10(s2));
+   s2===1?ctx.moveTo(x,y):ctx.lineTo(x,y);}ctx.stroke();
+  ctx.fillStyle="#f0883e";ctx.beginPath();
+  ctx.arc(a4.X(c.P),a4.Y(Math.log10(sigma)),6,0,7);ctx.fill();
+  ctx.fillStyle="#e6edf3";ctx.fillText("P="+c.P.toFixed(1),a4.X(c.P)+9,a4.Y(Math.log10(sigma)));}
+}
+document.querySelectorAll("#presets button").forEach(function(b){
+ b.addEventListener("click",function(){state.preset=b.getAttribute("data-p");
+  document.querySelectorAll("#presets button").forEach(function(x){x.classList.toggle("on",x===b);});draw();});});
+["stress","temp","tmax","grain"].forEach(function(id){$(id).addEventListener("input",draw);});
+document.querySelector('[data-p="ss316"]').classList.add("on");
+draw();
+window.__app={PRESETS:PRESETS,nortonRate:nortonRate,andradeBeta:andradeBeta,
+ andradeStrain:andradeStrain,elasticStrain:elasticStrain,larsonMiller:larsonMiller,
+ ruptureFromLM:ruptureFromLM,masterP:masterP,monkmanGrantRupture:monkmanGrantRupture,
+ creepCurve:creepCurve,mechanismRates:mechanismRates,mechanismAt:mechanismAt,MECH:MECH};
+</script>
+</body>
+</html>
